@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -204,8 +206,21 @@ class AdbStartWorker(context: Context, params: WorkerParameters) : CoroutineWork
     companion object {
         fun enqueue(context: Context) {
             val cb = Constraints.Builder()
-            if (EnvironmentUtils.isWifiRequired())
-                cb.setRequiredNetworkType(NetworkType.UNMETERED)
+            if (EnvironmentUtils.isWifiRequired()) {
+                // Wireless debugging needs Wi-Fi, not an unmetered network. UNMETERED was a stand-in for Wi-Fi that
+                // fails both ways: a phone hotspot is metered Wi-Fi (the start never ran on one), and unmetered
+                // Ethernet or 5G is not Wi-Fi. So ask for the Wi-Fi transport itself, on any meteredness. Mobile data
+                // alone still never satisfies it. Below API 28 WorkManager cannot pass a request and falls back to
+                // the old UNMETERED.
+                val wifi = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    // wireless debugging is local: a hotspot with no internet still works
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    // a VPN running over Wi-Fi (Tailscale, WireGuard) carries the Wi-Fi transport and is fine
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build()
+                cb.setRequiredNetworkRequest(wifi, NetworkType.UNMETERED)
+            }
             val constraints = cb.build()
 
             val request = OneTimeWorkRequestBuilder<AdbStartWorker>()
